@@ -67,12 +67,31 @@ create_generated_clock -name CPU_CLK_INT \
 
 # CPU_CLK is NO LONGER clk_q. cpuclk re-registers it on the FALLING edge of the
 # 100 MHz master, so the pin runs exactly 5 ns behind the internal bus clock --
-# deliberate skew, handed straight to READY's aperture. The source here must be
-# that register, not clk_q, or the analyser prices the pin at the internal
-# clock's edges and the 5 ns simply does not appear in any report.
-create_generated_clock -name CPU_CLK_OUT \
-    -source [get_pins {cpuclk1|clk_pad|q}] \
-    [get_ports CPU_CLK]
+# deliberate skew, handed straight to READY's aperture.
+#
+# THERE IS NO CLOCK DECLARED ON THE PIN, AND THERE NEVER WAS ONE THAT WORKED.
+# A generated clock CPU_CLK_OUT sat here, sourced from cpuclk1|clk_pad|q, with a
+# note saying the 5 ns would not appear in any report without it. The analyser
+# refused it on every run -- "No clocks found on or feeding the specified source
+# node", "CPU_CLK_OUT was not created" -- because a register's Q is not a clock
+# source it can derive from. Every report since 2026-08-16 was produced without
+# it, and the build script's "CPU clock" line, which looked it up, never printed.
+#
+# Nothing was lost, which is why it went unnoticed: the 5 ns IS in the reports,
+# through the path below. set_min/max_delay -to CPU_CLK time clk_pad -> pin from
+# c0's falling edge, so the skew is in every CPU_CLK path the analyser prints
+# ("Launch Clock: clk[0] (INVERTED)"). Measured: the pin sees the clock 8.7 ns
+# after c0 rises at slow/85C, 7.2 ns at fast/0C; busdecode's registers clock at
+# 3.2 and 1.7. So the CPU's edges trail the FPGA's sampling edges by ~5.5 ns at
+# every corner -- which is time handed to READY and TAKEN FROM every input the
+# FPGA samples off the CPU (see DEF_IDX in gertieboard.vhdl).
+#
+# It is removed rather than repaired. A real clock on this port would turn the
+# clk_pad -> pin path into clock network, and the min/max_delay below -- the
+# bound READY's budget is derived from -- would stop being checked. If the CPU's
+# inputs are ever constrained against its own edges (set_input_delay -clock
+# ...), declare it then, on [get_pins {cpuclk1|clk_pad|q}] with -source on c0
+# and -edges, and move the pad bound to the analysis that replaces it.
 
 derive_clock_uncertainty
 
@@ -111,8 +130,7 @@ set_clock_groups -asynchronous \
              pll1|altpll_component|auto_generated|pll1|clk[1] \
              pll1|altpll_component|auto_generated|pll1|clk[2] \
              pll1|altpll_component|auto_generated|pll1|clk[3] \
-             CPU_CLK_INT \
-             CPU_CLK_OUT }
+             CPU_CLK_INT }
 
 # -----------------------------------------------------------------------------
 # Off-chip V20 bus - false-pathed both directions

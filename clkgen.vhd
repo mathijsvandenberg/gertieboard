@@ -44,7 +44,9 @@ SIGNAL CNT : INTEGER RANGE 0 TO 16 := 0;
 -- reload finds it already up from the previous run, which is exactly why
 -- JTAG has never reproduced these faults.
 --
--- 16384 is 1.6 ms at 10 MHz and 3.3 ms at 5. Reset happens once.
+-- 16384 is 1.6 ms at 10 MHz and 3.3 ms at 5. Reset happens once. The boot
+-- step is 7.143 MHz again since 1.41 (see DEF_IDX in gertieboard.vhdl), which
+-- makes it 2.3 ms -- longer, so nothing here needed to move with it.
 CONSTANT SETTLE_N : INTEGER := 16384;
 SIGNAL SETTLE : INTEGER RANGE 0 TO SETTLE_N := 0;
 

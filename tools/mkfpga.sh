@@ -114,14 +114,32 @@ else:
     fails.append("no timing summary produced")
 
 # ---- 3. report what was actually built -----------------------------------
+# Two different speeds, and both are worth seeing. CPU_CLK_INT is the bus clock
+# the timing report PROVES, declared at MAX_IDX. The step the board BOOTS at is
+# DEF_IDX, which no report mentions, so it is read from the source -- an hour
+# was once spent testing a bitstream at a speed it did not boot at.
+#
+# This used to look for CPU_CLK_OUT, a clock the analyser never created, so the
+# line never printed and nobody noticed. It now keeps looking until a line
+# actually parses, rather than giving up on the first mention of the name.
 rpt = os.path.join(out, proj + '.sta.rpt')
 if os.path.exists(rpt):
     for line in open(rpt, encoding='utf-8', errors='replace'):
-        if 'CPU_CLK_OUT' in line:
+        if 'CPU_CLK_INT' in line:
             m = re.search(r';\s*([\d.]+)\s*;\s*([\d.]+\s*[GMk]?Hz)', line)
             if m:
-                print("   CPU clock      %s  (%s ns)" % (m.group(2).strip(), m.group(1)))
-            break
+                print("   bus clock      %s analysed  (MAX_IDX, %s ns)"
+                      % (m.group(2).strip(), m.group(1)))
+                break
+
+STEPS = ['5.000', '6.250', '7.143', '8.333', '10.000', '12.500', '16.667', '25.000']
+try:
+    m = re.search(r'DEF_IDX\s*=>\s*(\d)',
+                  open('gertieboard.vhdl', encoding='utf-8', errors='replace').read())
+    if m:
+        print("   boot step      %s = %s MHz  (DEF_IDX)" % (m.group(1), STEPS[int(m.group(1))]))
+except OSError:
+    pass
 
 fit = os.path.join(out, proj + '.fit.summary')
 if os.path.exists(fit):

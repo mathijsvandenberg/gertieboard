@@ -483,15 +483,43 @@ BEGIN
   cpuclk1 : ENTITY work.cpuclk
     GENERIC MAP (
       MAX_IDX              => 6,          -- 16.667 MHz, the -16 parts' rating
-      -- 10 MHz on every reset (idx 4). This is the top of what the -8 part in
-      -- this machine will do -- 12.5 fails -- so the board now BOOTS at its
-      -- ceiling rather than starting at 5 and being stepped up.
+      -- 7.143 MHz on every reset (idx 2): THE FASTEST STEP THAT IS IN SPEC.
       --
-      -- That is a different test from running at 10 MHz: reset, the memory
-      -- settle and the whole BIOS POST now happen at the fastest step, and
-      -- those are exactly the paths the cold-boot faults lived in. Keep a
-      -- 5 MHz .jic to fall back to.
-      DEF_IDX              => 4           -- 10 MHz on every reset
+      -- This was idx 4 (10 MHz) from 2026-08-19, chosen as "the top of what
+      -- the -8 part will do". That is a statement about one chip at one
+      -- temperature, and the board kept a temperature-dependent flash boot
+      -- after it. Two separate budgets say why, and both are datasheet, not
+      -- bench:
+      --
+      --  * THE CPU's OWN RATING. Both V20s here are 8 MHz parts at the board's
+      --    operating point (the -8 at 5 V; the V20HL -16 at 3 V): tCYK >= 125,
+      --    tKKH >= 44, tKKL >= 60 ns. idx 4 is 100 ns with 40 ns high -- 25 %
+      --    over the cycle rating and under the high-time minimum -- while the
+      --    part already runs at 3.33 V. Out-of-spec CMOS is exactly where
+      --    "works warm, fails cold" (or the reverse) comes from.
+      --
+      --  * THE BUS CAPTURE. busdecode latches the address, the IO/M type and
+      --    the READY decode on the ONE bus-clock rising edge that sees ALE.
+      --    That edge is LO ns into T1 at the CPU, less the 5 ns the CPU's clock
+      --    is held back for READY, less the pin-to-register path. Measured with
+      --    report_path (slow 85C): the CPU pin sees its clock 8.7 ns after c0,
+      --    busdecode clocks at 3.2, and the address-to-memaddr_q path is 6.6 --
+      --    so the address must be on the pins LO - 12 ns after T1 starts.
+      --       idx 3/4 (LO 60):  48 ns
+      --       idx 2   (LO 80):  68 ns
+      --    An 8 MHz-class part may take ~60 ns to drive the address (8086-2:
+      --    TCLAV 60, TCLLH 50). At LO 60 the capture is INSIDE that window,
+      --    and only typical silicon -- not worst-case -- makes it work. The
+      --    same LO - 14.5 ns budget governs every register that takes write
+      --    data on the FALLING edge of WR (flash.vhd among them), so a slow
+      --    hot CPU can corrupt the SPI command bytes the boot loader sends.
+      --
+      -- idx 2 meets both (140 ns, 60 high, 80 low, 68 ns capture budget). It
+      -- costs the boot ~30 % of its speed and nothing else; SPEED.COM can still
+      -- select 10 MHz after boot for anyone who wants it, at their own risk.
+      -- If a faster step must be in spec, the fix is to capture the address
+      -- at the END of T1 (a whole T-state of budget, not LO), not this number.
+      DEF_IDX              => 2           -- 7.143 MHz on every reset
     )
     PORT MAP (
       CLK100               => n_c100,

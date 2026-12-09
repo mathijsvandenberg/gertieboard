@@ -55,6 +55,32 @@ ladder to walk, so the ladder is in hardware and the step is a register.
 cannot run is otherwise unrecoverable, because the code that would write a slower one
 can no longer be fetched. The reset button and Ctrl+Alt+Del both get you back.
 
+### Why the board boots at 7.143 MHz
+
+The default (`DEF_IDX` in `gertieboard.vhdl`) is step 2 — the fastest step that is
+**inside the CPU's rating**, not the fastest one this particular chip happened to run on
+the bench. It was step 4 (10 MHz) for a while, and the flash boot stayed
+temperature-dependent. Two budgets explain why, and both come from datasheets:
+
+- **The CPU.** Both V20s here are 8 MHz parts at the board's operating point (the −8 at
+  5 V, the V20HL −16 at 3 V): `tCYK` ≥ 125 ns, `tKKH` ≥ 44, `tKKL` ≥ 60. Step 4 is 100 ns
+  with 40 ns high — 25 % over the cycle rating, under the high-time minimum, at 3.33 V.
+- **The bus capture.** [`busdecode`](busdecode.md) latches the address, the cycle type
+  and the READY decode on the **one** bus-clock rising edge that sees ALE. That edge comes
+  `lo` ns into T1 at the CPU, minus the 5 ns the CPU's clock is held back for READY, minus
+  the pin-to-register path. Measured with `report_path` at slow/85 °C, the address has to
+  be on the pins **`lo` − 12 ns** after T1 starts: **48 ns** at steps 3 and 4, **68 ns** at
+  step 2. An 8 MHz-class part may take about 60 ns (8086-2: `TCLAV` 60, `TCLLH` 50). At
+  `lo` = 60 the capture sits inside that window, so only typical silicon, not worst case,
+  makes it work. Registers that take write data on the *falling* edge of WR — `flash`
+  among them, which is how the boot loader talks to the SPI flash — have the same
+  `lo` − 14.5 ns budget.
+
+Step 2 meets both: 140 ns, 60 ns high, 80 ns low, a 68 ns capture budget. It costs the
+boot about 30 % of its speed and nothing else; `SPEED 4` still selects 10 MHz afterwards
+for anyone who wants it. Making a faster step *in spec* needs the address captured at the
+**end** of T1 (a whole T-state of budget instead of `lo`), not a different default.
+
 ### The ladder
 
 `f = 100 MHz / (hi + lo)`, counted in 100 MHz cycles. See the next section for why
@@ -64,9 +90,9 @@ can no longer be fetched. The reset button and Ctrl+Alt+Del both get you back.
 |---|---|---|---|---|
 | 0 | 10 + 10 | 5.000 MHz | 200 ns | what the board ran at for most of its life |
 | 1 | 8 + 8 | 6.250 | 160 ns | |
-| 2 | 6 + 8 | 7.143 | 140 ns | |
-| 3 | 6 + 6 | 8.333 | 120 ns | **default** — the speed before the ladder existed |
-| 4 | 4 + 6 | 10.000 | 100 ns | the P2120's turbo speed |
+| 2 | 6 + 8 | 7.143 | 140 ns | **default** — the fastest step inside the CPU's rating |
+| 3 | 6 + 6 | 8.333 | 120 ns | the speed before the ladder existed |
+| 4 | 4 + 6 | 10.000 | 100 ns | the P2120's turbo speed; the default from 2026-08-19 until 1.41 |
 | 5 | 4 + 4 | 12.500 | 80 ns | |
 | 6 | 2 + 4 | 16.667 | 60 ns | the −16 parts' rated ceiling; `MAX_IDX` |
 | 7 | 2 + 2 | 25.000 | 40 ns | past the rating; reachable only if `MAX_IDX` is raised |
@@ -196,7 +222,7 @@ synchronous reset for everything else.
 
 | Port | Dir | Purpose |
 |---|---|---|
-| `CLK` | IN | the bus clock from `cpuclk` (8.333 MHz after reset) |
+| `CLK` | IN | the bus clock from `cpuclk` (7.143 MHz after reset) |
 | `RESET` | IN | **Active LOW** reset request |
 | `RST_OUT` | OUT | **Active HIGH** system reset |
 
@@ -230,10 +256,14 @@ fetched again from scratch.
 ## Timing constraints
 
 [`gertieboard.sdc`](../../gertieboard.sdc) declares the 50 MHz input, calls
-`derive_pll_clocks`, and then creates two generated clocks: `CPU_CLK_INT` for
-`cpuclk1`'s toggle flop, declared at the fastest step the hardware will accept, and
-`CPU_CLK_OUT` for the `CPU_CLK` pin off that. The VGA pixel clock is its own
-asynchronous group; the rest are integer-related and timed together.
+`derive_pll_clocks`, and then creates one generated clock: `CPU_CLK_INT` for
+`cpuclk1`'s toggle flop, declared at the fastest step the hardware will accept. The
+`CPU_CLK` pin has **no** clock of its own — a `CPU_CLK_OUT` was declared for it from
+2026-08-16 until 1.41, and the analyser refused it on every run ("No clocks found on or
+feeding the specified source node"). The pin is bounded instead by a
+`set_min_delay`/`set_max_delay` pair launched from `c0`'s falling edge, which is where its
+5 ns of deliberate skew shows up in the reports. Only `pll48` is an asynchronous group;
+every `pll1` output, the pixel clock included, is integer-related and timed together.
 
 Declaring `CPU_CLK_INT` at `MAX_IDX` rather than at the default step is the point: it
 makes the timing report a statement about the worst case the machine can be *commanded*
