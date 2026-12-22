@@ -6727,7 +6727,7 @@ ser_msg_3:
     mov al, 0x03
     call ser_byte
     mov al, cl
-    add al, 8                    # " xx xx xx" appended
+    add al, 9                    # " xx xx xx" appended
     call ser_byte
     xor al, al
     call ser_byte
